@@ -16,7 +16,7 @@ import assert from "node:assert/strict";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { ORDER, slotFor, verifyFor } from "./render-workflow.mjs";
+import { ORDER, slotFor, verifyFor, workflowFor } from "./render-workflow.mjs";
 import { checkShard, decide, partsFor, partOffset, partUrl, readHeader } from "./verify-shard.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -89,6 +89,24 @@ await check("the verify workflow checks the shard and commits", () => {
   assert.ok(workflow.includes("git commit"), "the commit is missing");
   assert.ok(workflow.includes("git push"), "the push is missing");
   assert.ok(workflow.includes("permissions:\n  contents: write"), "it cannot commit");
+  assert.ok(!workflow.includes("secrets."), "it must not need a secret");
+});
+
+await check("the refresh workflow keeps the repo active without a build", () => {
+  const workflow = workflowFor(16);
+  assert.ok(workflow.includes("keepalive.txt"), "the keepalive file is missing");
+  assert.ok(
+    workflow.includes("chore: keep repository active"),
+    "the keepalive-only commit message is missing"
+  );
+  assert.ok(
+    workflow.includes("git add archive.json keepalive.txt"),
+    "both files must be in the one commit"
+  );
+  assert.ok(
+    workflow.includes("steps.decide.outputs.changed"),
+    "the archive commit branch must still start the build"
+  );
   assert.ok(!workflow.includes("secrets."), "it must not need a secret");
 });
 

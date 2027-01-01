@@ -15,10 +15,17 @@ name: Refresh shard 21
 # token where the archive is fetched, so nothing outside Cloudflare ever holds
 # one, and there is no secret for this repo to leak.
 #
-# Most Sundays this makes no commit, because the newest eligible Protomaps build
-# has not changed, and a no-commit run costs no build minutes and uploads no
-# data. Skipping the commit is the point, not a side effect: a refresh is 25
-# builds and about 140 GB of upload.
+# Most Sundays this makes no archive commit, because the newest eligible Protomaps
+# build has not changed, and a no-archive-change run costs no build minutes and
+# uploads no data. Skipping the archive commit is the point, not a side effect: a
+# refresh is 25 builds and about 140 GB of upload.
+#
+# GitHub disables scheduled workflows after 60 days without repository activity,
+# and a scheduled run with no commit does not count as activity. This workflow
+# also keeps keepalive.txt at the current UTC month, so the repo receives at
+# least one commit each month. Cloudflare excludes keepalive.txt from builds, so
+# a keepalive-only commit starts no build. When archive.json changes, both files
+# go in the same commit and the build runs as before.
 on:
   schedule:
     - cron: '50 1 * * 0'
@@ -56,13 +63,24 @@ jobs:
         id: decide
         run: node refresh.mjs ${{ inputs.force == true && '--force' || '' }}
 
-      - name: Commit the archive choice
-        if: ${{ steps.decide.outputs.changed == 'true' }}
+      - name: Commit the archive choice or keepalive
         run: |
+          month="$(date -u +%Y-%m)"
+          if [ "$(cat keepalive.txt 2>/dev/null)" != "$month" ]; then
+            printf '%s\n' "$month" > keepalive.txt
+          fi
+          if git diff --quiet -- archive.json keepalive.txt; then
+            echo "no archive change and keepalive is current, nothing to commit"
+            exit 0
+          fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add archive.json
-          git commit -q -m "chore: refresh to $(node -p "require('./archive.json').key")"
+          git add archive.json keepalive.txt
+          if [ "${{ steps.decide.outputs.changed }}" = "true" ]; then
+            git commit -q -m "chore: refresh to $(node -p "require('./archive.json').key")"
+          else
+            git commit -q -m "chore: keep repository active"
+          fi
           git push
 
       # The commit is the trigger. Workers Builds rebuilds this shard from the
